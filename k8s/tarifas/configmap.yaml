@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tarifas-config
+  namespace: bankmore
+data:
+  ConnectionStrings__DefaultConnection: "Data Source=/app/database/bankmore-tarifas.db"
+  TarifasWorker__IntervalMinutes: "5"
+  Tarifas__ValorTransferencia: "2.00"
+  Kafka__BootstrapServers: "kafka:9092"
+  Kafka__GroupId: "tarifas-worker-group"
+  Kafka__ClientId: "tarifas-worker"
+  Kafka__Topic: "transferencias-realizadas"
+  Kafka__TopicTarifacoesRealizadas: "tarifacoes-realizadas"

@@ -1,0 +1,97 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tarifas-db-pvc
+  namespace: bankmore
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 500Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tarifas-worker
+  namespace: bankmore
+  labels:
+    app: tarifas-worker
+    tier: worker
+    microservice: tarifas
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: tarifas-worker
+  template:
+    metadata:
+      labels:
+        app: tarifas-worker
+        tier: worker
+        microservice: tarifas
+    spec:
+      containers:
+      - name: tarifas-worker
+        image: bankmore-microservices-tarifas-worker:latest
+        imagePullPolicy: Never
+        env:
+        - name: ConnectionStrings__DefaultConnection
+          valueFrom:
+            configMapKeyRef:
+              name: tarifas-config
+              key: ConnectionStrings__DefaultConnection
+        - name: TarifasWorker__IntervalMinutes
+          valueFrom:
+            configMapKeyRef:
+              name: tarifas-config
+              key: TarifasWorker__IntervalMinutes
+        - name: Tarifas__ValorTransferencia
+          valueFrom:
+            configMapKeyRef:
+              name: tarifas-config
+              key: Tarifas__ValorTransferencia
+        - name: Kafka__BootstrapServers
+          valueFrom:
+            configMapKeyRef:
+              name: tarifas-config
+              key: Kafka__BootstrapServers
+        - name: Kafka__GroupId
+          valueFrom:
+            configMapKeyRef:
+              name: tarifas-config
+              key: Kafka__GroupId
+        - name: Kafka__ClientId
+          valueFrom:
+            configMapKeyRef:
+              name: tarifas-config
+              key: Kafka__ClientId
+        - name: Kafka__Topic
+          valueFrom:
+            configMapKeyRef:
+              name: tarifas-config
+              key: Kafka__Topic
+        - name: Kafka__TopicTarifacoesRealizadas
+          valueFrom:
+            configMapKeyRef:
+              name: tarifas-config
+              key: Kafka__TopicTarifacoesRealizadas
+        volumeMounts:
+        - name: tarifas-db
+          mountPath: /app/database
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "200m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+      volumes:
+      - name: tarifas-db
+        persistentVolumeClaim:
+          claimName: tarifas-db-pvc

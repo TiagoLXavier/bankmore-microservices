@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: transferencia-config
+  namespace: bankmore
+data:
+  ASPNETCORE_ENVIRONMENT: "Production"
+  ConnectionStrings__DefaultConnection: "Data Source=/app/database/bankmore-transferencia.db"
+  Redis__ConnectionString: "redis:6379"
+  Kafka__BootstrapServers: "kafka:9092"
+  Kafka__TopicTransferenciasRealizadas: "transferencias-realizadas"
+  ContaCorrente__ApiUrl: "http://conta-corrente-api:5000"

@@ -1,0 +1,307 @@
+# ============================================
+# BankMore - Microsserviços Kubernetes
+# ============================================
+# Deploy dos microsserviços com 2 réplicas cada
+# 
+# Pré-requisito: Infraestrutura já deployada
+# Deploy: kubectl apply -f k8s/deploy-microservices.yaml
+# ============================================
+
+---
+# ============================================
+# CONTA CORRENTE - ConfigMap
+# ============================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: conta-corrente-config
+  namespace: bankmore
+data:
+  ASPNETCORE_ENVIRONMENT: "Production"
+  ConnectionStrings__DefaultConnection: "Data Source=/app/database/bankmore-conta-corrente.db"
+  Redis__ConnectionString: "redis:6379"
+  Kafka__BootstrapServers: "kafka:9092"
+  Kafka__GroupId: "conta-corrente-tarifas-group"
+  Kafka__Topic: "tarifacoes-realizadas"
+
+---
+# CONTA CORRENTE - PVC
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: conta-corrente-db-pvc
+  namespace: bankmore
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 500Mi
+
+---
+# CONTA CORRENTE - Deployment (2 réplicas)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: conta-corrente-api
+  namespace: bankmore
+  labels:
+    app: conta-corrente-api
+    microservice: conta-corrente
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: conta-corrente-api
+  template:
+    metadata:
+      labels:
+        app: conta-corrente-api
+        microservice: conta-corrente
+    spec:
+      containers:
+      - name: conta-corrente-api
+        image: bankmore-microservices-conta-corrente-api:latest
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8080
+          name: http
+        envFrom:
+        - configMapRef:
+            name: conta-corrente-config
+        volumeMounts:
+        - name: conta-corrente-db
+          mountPath: /app/database
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "200m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 5
+      volumes:
+      - name: conta-corrente-db
+        persistentVolumeClaim:
+          claimName: conta-corrente-db-pvc
+
+---
+# CONTA CORRENTE - Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: conta-corrente-api
+  namespace: bankmore
+spec:
+  type: LoadBalancer
+  ports:
+  - port: 5000
+    targetPort: 8080
+  selector:
+    app: conta-corrente-api
+
+---
+# ============================================
+# TRANSFERÊNCIA - ConfigMap
+# ============================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: transferencia-config
+  namespace: bankmore
+data:
+  ASPNETCORE_ENVIRONMENT: "Production"
+  ConnectionStrings__DefaultConnection: "Data Source=/app/database/bankmore-transferencia.db"
+  Redis__ConnectionString: "redis:6379"
+  Kafka__BootstrapServers: "kafka:9092"
+  Kafka__TopicTransferenciasRealizadas: "transferencias-realizadas"
+  ContaCorrente__ApiUrl: "http://conta-corrente-api:5000"
+
+---
+# TRANSFERÊNCIA - PVC
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: transferencia-db-pvc
+  namespace: bankmore
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 500Mi
+
+---
+# TRANSFERÊNCIA - Deployment (2 réplicas)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: transferencia-api
+  namespace: bankmore
+  labels:
+    app: transferencia-api
+    microservice: transferencia
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: transferencia-api
+  template:
+    metadata:
+      labels:
+        app: transferencia-api
+        microservice: transferencia
+    spec:
+      containers:
+      - name: transferencia-api
+        image: bankmore-microservices-transferencia-api:latest
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8080
+          name: http
+        envFrom:
+        - configMapRef:
+            name: transferencia-config
+        volumeMounts:
+        - name: transferencia-db
+          mountPath: /app/database
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "200m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 5
+      volumes:
+      - name: transferencia-db
+        persistentVolumeClaim:
+          claimName: transferencia-db-pvc
+
+---
+# TRANSFERÊNCIA - Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: transferencia-api
+  namespace: bankmore
+spec:
+  type: LoadBalancer
+  ports:
+  - port: 5001
+    targetPort: 8080
+  selector:
+    app: transferencia-api
+
+---
+# ============================================
+# TARIFAS - ConfigMap
+# ============================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tarifas-config
+  namespace: bankmore
+data:
+  ConnectionStrings__DefaultConnection: "Data Source=/app/database/bankmore-tarifas.db"
+  TarifasWorker__IntervalMinutes: "5"
+  Tarifas__ValorTransferencia: "2.00"
+  Kafka__BootstrapServers: "kafka:9092"
+  Kafka__GroupId: "tarifas-worker-group"
+  Kafka__ClientId: "tarifas-worker"
+  Kafka__Topic: "transferencias-realizadas"
+  Kafka__TopicTarifacoesRealizadas: "tarifacoes-realizadas"
+
+---
+# TARIFAS - PVC
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tarifas-db-pvc
+  namespace: bankmore
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 500Mi
+
+---
+# TARIFAS - Deployment (2 réplicas)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tarifas-worker
+  namespace: bankmore
+  labels:
+    app: tarifas-worker
+    microservice: tarifas
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: tarifas-worker
+  template:
+    metadata:
+      labels:
+        app: tarifas-worker
+        microservice: tarifas
+    spec:
+      containers:
+      - name: tarifas-worker
+        image: bankmore-microservices-tarifas-worker:latest
+        imagePullPolicy: Never
+        envFrom:
+        - configMapRef:
+            name: tarifas-config
+        volumeMounts:
+        - name: tarifas-db
+          mountPath: /app/database
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "200m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+      volumes:
+      - name: tarifas-db
+        persistentVolumeClaim:
+          claimName: tarifas-db-pvc

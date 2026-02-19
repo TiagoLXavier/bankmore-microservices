@@ -1,0 +1,200 @@
+version: '3.8'
+
+# ============================================
+# BankMore - Docker Compose
+# ============================================
+# Uso: docker-compose up -d
+# ============================================
+
+services:
+  # ==========================================
+  # INFRAESTRUTURA
+  # ==========================================
+  
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: bankmore-zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+      ZOOKEEPER_LOG4J_ROOT_LOGLEVEL: WARN
+    networks:
+      - bankmore-network
+    volumes:
+      - zookeeper-data:/var/lib/zookeeper/data
+      - zookeeper-logs:/var/lib/zookeeper/log
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: bankmore-kafka
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+      - "9093:9093"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
+      KAFKA_LOG4J_ROOT_LOGLEVEL: WARN
+    networks:
+      - bankmore-network
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:9092"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  redis:
+    image: redis:7-alpine
+    container_name: bankmore-redis
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes --requirepass bankmore123
+    networks:
+      - bankmore-network
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  kafka-init:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: bankmore-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    networks:
+      - bankmore-network
+    command: >
+      bash -c "
+        echo 'Aguardando Kafka estar pronto...'
+        sleep 5
+        echo 'Criando tópicos Kafka...'
+        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092 --topic transferencias-realizadas --partitions 3 --replication-factor 1
+        kafka-topics --create --if-not-exists --bootstrap-server kafka:9092 --topic tarifacoes-realizadas --partitions 3 --replication-factor 1
+        echo 'Tópicos criados:'
+        kafka-topics --list --bootstrap-server kafka:9092
+      "
+    restart: "no"
+
+  # ==========================================
+  # MICROSSERVIÇOS
+  # ==========================================
+
+  conta-corrente-api:
+    build:
+      context: .
+      dockerfile: src/ContaCorrente/BankMore.ContaCorrente.API/Dockerfile
+    container_name: bankmore-conta-corrente
+    ports:
+      - "5000:8080"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:8080
+      - ConnectionStrings__DefaultConnection=Data Source=/app/data/bankmore-contacorrente.db
+      - JWT_SECRET=BankMore_SuperSecret_Key_2024_Development_Only_Change_In_Production
+      - Kafka__BootstrapServers=kafka:9092
+      - Redis__ConnectionString=redis:6379,password=bankmore123
+    volumes:
+      - conta-corrente-db:/app/data
+    depends_on:
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    networks:
+      - bankmore-network
+    restart: unless-stopped
+
+  transferencia-api:
+    build:
+      context: .
+      dockerfile: src/Transferencia/BankMore.Transferencia.API/Dockerfile
+    container_name: bankmore-transferencia
+    ports:
+      - "5001:8080"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_URLS=http://+:8080
+      - ConnectionStrings__DefaultConnection=Data Source=/app/data/bankmore-transferencia.db
+      - JWT_SECRET=BankMore_SuperSecret_Key_2024_Development_Only_Change_In_Production
+      - ContaCorrenteApi__BaseUrl=http://conta-corrente-api:8080
+      - Kafka__BootstrapServers=kafka:9092
+      - Kafka__TopicTransferenciasRealizadas=transferencias-realizadas
+      - SagaProcessor__IntervalSeconds=10
+    volumes:
+      - transferencia-db:/app/data
+    depends_on:
+      conta-corrente-api:
+        condition: service_started
+      kafka-init:
+        condition: service_completed_successfully
+      kafka:
+        condition: service_healthy
+    networks:
+      - bankmore-network
+    restart: unless-stopped
+
+  tarifas-worker:
+    build:
+      context: .
+      dockerfile: src/Tarifas/BankMore.Tarifas.Worker/Dockerfile
+    container_name: bankmore-tarifas
+    environment:
+      - DOTNET_ENVIRONMENT=Development
+      - ConnectionStrings__DefaultConnection=Data Source=/app/data/bankmore-tarifas.db
+      - TarifasWorker__IntervalMinutes=5
+      - Kafka__BootstrapServers=kafka:9092
+      - Kafka__GroupId=tarifas-consumer-group
+    volumes:
+      - tarifa-db:/app/data
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      kafka:
+        condition: service_healthy
+    networks:
+      - bankmore-network
+    restart: unless-stopped
+
+# ==========================================
+# VOLUMES
+# ==========================================
+
+volumes:
+  zookeeper-data:
+    driver: local
+  zookeeper-logs:
+    driver: local
+  kafka-data:
+    driver: local
+  redis-data:
+    driver: local
+  conta-corrente-db:
+    driver: local
+  transferencia-db:
+    driver: local
+  tarifa-db:
+    driver: local
+
+# ==========================================
+# REDES
+# ==========================================
+
+networks:
+  bankmore-network:
+    driver: bridge

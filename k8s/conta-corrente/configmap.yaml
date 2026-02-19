@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: conta-corrente-config
+  namespace: bankmore
+data:
+  ASPNETCORE_ENVIRONMENT: "Production"
+  ConnectionStrings__DefaultConnection: "Data Source=/app/database/bankmore-conta-corrente.db"
+  Redis__ConnectionString: "redis:6379"
+  Kafka__BootstrapServers: "kafka:9092"
+  Kafka__GroupId: "conta-corrente-group"
+  Kafka__Topic: "tarifacoes-realizadas"

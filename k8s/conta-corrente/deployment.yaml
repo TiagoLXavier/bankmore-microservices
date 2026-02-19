@@ -1,0 +1,123 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: conta-corrente-db-pvc
+  namespace: bankmore
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 500Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: conta-corrente-api
+  namespace: bankmore
+  labels:
+    app: conta-corrente-api
+    tier: backend
+    microservice: conta-corrente
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: conta-corrente-api
+  template:
+    metadata:
+      labels:
+        app: conta-corrente-api
+        tier: backend
+        microservice: conta-corrente
+    spec:
+      containers:
+      - name: conta-corrente-api
+        image: bankmore-microservices-conta-corrente-api:latest
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8080
+          name: http
+        env:
+        - name: ASPNETCORE_ENVIRONMENT
+          valueFrom:
+            configMapKeyRef:
+              name: conta-corrente-config
+              key: ASPNETCORE_ENVIRONMENT
+        - name: ConnectionStrings__DefaultConnection
+          valueFrom:
+            configMapKeyRef:
+              name: conta-corrente-config
+              key: ConnectionStrings__DefaultConnection
+        - name: Redis__ConnectionString
+          valueFrom:
+            configMapKeyRef:
+              name: conta-corrente-config
+              key: Redis__ConnectionString
+        - name: Kafka__BootstrapServers
+          valueFrom:
+            configMapKeyRef:
+              name: conta-corrente-config
+              key: Kafka__BootstrapServers
+        - name: Kafka__GroupId
+          valueFrom:
+            configMapKeyRef:
+              name: conta-corrente-config
+              key: Kafka__GroupId
+        - name: Kafka__Topic
+          valueFrom:
+            configMapKeyRef:
+              name: conta-corrente-config
+              key: Kafka__Topic
+        volumeMounts:
+        - name: conta-corrente-db
+          mountPath: /app/database
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "200m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+      volumes:
+      - name: conta-corrente-db
+        persistentVolumeClaim:
+          claimName: conta-corrente-db-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: conta-corrente-api
+  namespace: bankmore
+  labels:
+    app: conta-corrente-api
+spec:
+  type: LoadBalancer
+  ports:
+  - port: 5000
+    targetPort: 8080
+    protocol: TCP
+    name: http
+  selector:
+    app: conta-corrente-api

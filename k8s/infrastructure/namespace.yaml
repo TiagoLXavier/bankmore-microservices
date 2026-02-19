@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: bankmore
+  labels:
+    name: bankmore
+    environment: production
